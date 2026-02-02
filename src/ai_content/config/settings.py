@@ -90,6 +90,7 @@ class KlingSettings(BaseSettings):
     max_poll_attempts: int = 30
 
     model_config = SettingsConfigDict(
+        env_file=".env",
         env_prefix="KLINGAI_",
         extra="ignore",
     )

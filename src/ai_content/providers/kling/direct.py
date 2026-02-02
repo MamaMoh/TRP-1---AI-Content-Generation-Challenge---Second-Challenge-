@@ -52,16 +52,41 @@ class KlingDirectProvider:
 
     def _generate_token(self) -> str:
         """Generate JWT token for authentication."""
-        if not self.settings.api_key or not self.settings.secret_key:
-            raise AuthenticationError("kling")
+        # Check if keys are set
+        api_key = self.settings.api_key or ""
+        secret_key = self.settings.secret_key or ""
+        
+        if not api_key or not secret_key:
+            # Provide helpful error message
+            missing = []
+            if not api_key:
+                missing.append("KLINGAI_API_KEY")
+            if not secret_key:
+                missing.append("KLINGAI_SECRET_KEY")
+            
+            error_msg = (
+                f"Missing KlingAI credentials: {', '.join(missing)}. "
+                f"Please set them in your .env file or environment variables."
+            )
+            logger.error(error_msg)
+            # AuthenticationError only takes provider name, so we raise ProviderError with the message
+            from ai_content.core.exceptions import ProviderError
+            raise ProviderError("kling", error_msg)
 
         payload = {
-            "iss": self.settings.api_key,
+            "iss": api_key,
             "exp": int(time.time()) + 1800,  # 30 minutes
             "nbf": int(time.time()) - 5,
         }
 
-        return jwt.encode(payload, self.settings.secret_key, algorithm="HS256")
+        try:
+            token = jwt.encode(payload, secret_key, algorithm="HS256")
+            logger.debug(f"JWT token generated successfully (iss: {api_key[:8]}...)")
+            return token
+        except Exception as e:
+            logger.error(f"JWT token generation failed: {e}")
+            from ai_content.core.exceptions import ProviderError
+            raise ProviderError("kling", f"Failed to generate JWT token: {e}")
 
     @property
     def headers(self) -> dict[str, str]:
@@ -121,6 +146,15 @@ class KlingDirectProvider:
                     json=payload,
                     headers=self.headers,
                 )
+                
+                # Check for authentication errors
+                if response.status_code == 401 or response.status_code == 403:
+                    error_data = response.json() if response.content else {}
+                    error_msg = error_data.get("message", error_data.get("error", "Authentication failed"))
+                    logger.error(f"KlingAI auth error: {error_msg}")
+                    from ai_content.core.exceptions import ProviderError
+                    raise ProviderError("kling", f"API authentication failed: {error_msg}")
+                
                 response.raise_for_status()
                 result = response.json()
 
